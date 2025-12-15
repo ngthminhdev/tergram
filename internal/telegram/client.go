@@ -15,18 +15,25 @@ import (
 )
 
 type Client struct {
-	client       *telegram.Client
-	api          *tg.Client
-	apiID        int
-	apiHash      string
-	phone        string
-	isAuthed     bool
-	runCtx       context.Context
-	cancel       context.CancelFunc
-	peerCache    map[string]tg.InputPeerClass
-	cacheTime    time.Time
-	messageCache map[string][]domain.Message
-	msgCacheTime map[string]time.Time
+	client        *telegram.Client
+	api           *tg.Client
+	apiID         int
+	apiHash       string
+	phone         string
+	isAuthed      bool
+	runCtx        context.Context
+	cancel        context.CancelFunc
+	peerCache     map[string]tg.InputPeerClass
+	cacheTime     time.Time
+	messageCache  map[string][]domain.Message
+	msgCacheTime  map[string]time.Time
+	dispatcher    *tg.UpdateDispatcher
+	updateHandler func(domain.Message)
+}
+
+func (c *Client) invalidateMessageCache(chatID string) {
+	delete(c.messageCache, chatID)
+	delete(c.msgCacheTime, chatID)
 }
 
 // AuthHandler is used for interactive authentication
@@ -73,6 +80,11 @@ func NewClient(apiID int, apiHash string, phone string) *Client {
 	}
 }
 
+// SetUpdateHandler sets the callback for receiving new messages
+func (c *Client) SetUpdateHandler(handler func(domain.Message)) {
+	c.updateHandler = handler
+}
+
 // Auth performs authentication flow and keeps client running
 func (c *Client) Auth(ctx context.Context, codePrompt func() (string, error), passwordPrompt func() (string, error)) error {
 	// Create session storage directory
@@ -91,8 +103,13 @@ func (c *Client) Auth(ctx context.Context, codePrompt func() (string, error), pa
 		Path: sessionPath,
 	}
 
+	// Create update dispatcher
+	dispatcher := tg.NewUpdateDispatcher()
+	c.dispatcher = &dispatcher
+
 	c.client = telegram.NewClient(c.apiID, c.apiHash, telegram.Options{
 		SessionStorage: sessionStorage,
+		UpdateHandler:  c.dispatcher,
 	})
 
 	// Create cancellable context for background run
@@ -105,6 +122,25 @@ func (c *Client) Auth(ctx context.Context, codePrompt func() (string, error), pa
 	go func() {
 		err := c.client.Run(c.runCtx, func(ctx context.Context) error {
 			c.api = c.client.API()
+
+			// Register update handlers for new messages.
+			// Note: channels/supergroups often arrive as UpdateNewChannelMessage.
+			c.dispatcher.OnNewMessage(func(ctx context.Context, entities tg.Entities, update *tg.UpdateNewMessage) error {
+				msg, ok := update.Message.(*tg.Message)
+				if !ok {
+					return nil
+				}
+				c.handleIncomingMessage(entities, msg)
+				return nil
+			})
+			c.dispatcher.OnNewChannelMessage(func(ctx context.Context, entities tg.Entities, update *tg.UpdateNewChannelMessage) error {
+				msg, ok := update.Message.(*tg.Message)
+				if !ok {
+					return nil
+				}
+				c.handleIncomingMessage(entities, msg)
+				return nil
+			})
 
 			// Perform auth flow with handler
 			authHandler := AuthHandler{
@@ -123,7 +159,7 @@ func (c *Client) Auth(ctx context.Context, codePrompt func() (string, error), pa
 
 			c.isAuthed = true
 			authDone <- nil
-			// Keep running for API calls
+			// Keep running for API calls and updates
 			<-ctx.Done()
 			return ctx.Err()
 		})
@@ -171,7 +207,7 @@ func (c *Client) GetChats(ctx context.Context) ([]domain.Chat, error) {
 	var allChats []domain.Chat
 
 	dialogs, err := c.api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
-		Limit:      100,
+		Limit:      10,
 		OffsetDate: 0,
 		OffsetID:   0,
 		OffsetPeer: &tg.InputPeerEmpty{},
@@ -276,6 +312,9 @@ func (c *Client) SendMessage(ctx context.Context, chatID, text string) error {
 	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
+
+	// Ensure the next history fetch isn't served from cache.
+	c.invalidateMessageCache(chatID)
 
 	return nil
 }
@@ -445,7 +484,7 @@ func parseDialogs(dialogs []tg.DialogClass, chats []tg.ChatClass, users []tg.Use
 		case *tg.PeerUser:
 			if user, ok := userMap[peer.UserID].(*tg.User); ok {
 				chat.ID = fmt.Sprintf("user:%d", user.ID)
-				chat.Title = getUserName(user)
+				chat.Title = getUserName(*user)
 				chat.PeerType = "user"
 			}
 		case *tg.PeerChat:
@@ -487,7 +526,7 @@ func parseMessages(messages []tg.MessageClass, users []tg.UserClass, chatID stri
 	userMap := make(map[int64]string)
 	for _, user := range users {
 		if u, ok := user.(*tg.User); ok {
-			userMap[u.ID] = getUserName(u)
+			userMap[u.ID] = getUserName(*u)
 		}
 	}
 
@@ -531,7 +570,8 @@ func parseMessages(messages []tg.MessageClass, users []tg.UserClass, chatID stri
 	return result
 }
 
-func getUserName(user *tg.User) string {
+// getUserName converts tg.User (by value) to name string
+func getUserName(user tg.User) string {
 	if user.Username != "" {
 		return user.Username
 	}
@@ -543,4 +583,85 @@ func getUserName(user *tg.User) string {
 		name = fmt.Sprintf("User%d", user.ID)
 	}
 	return name
+}
+
+// getPeerID converts Peer to string ID
+func (c *Client) getPeerID(peer tg.PeerClass) string {
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		return fmt.Sprintf("user:%d", p.UserID)
+	case *tg.PeerChat:
+		return fmt.Sprintf("chat:%d", p.ChatID)
+	case *tg.PeerChannel:
+		return fmt.Sprintf("channel:%d", p.ChannelID)
+	default:
+		return ""
+	}
+}
+
+func (c *Client) handleIncomingMessage(entities tg.Entities, msg *tg.Message) {
+	if msg == nil {
+		return
+	}
+
+	domainMsg := domain.Message{
+		ID:        fmt.Sprintf("%d", msg.ID),
+		ChatID:    c.getPeerID(msg.PeerID),
+		Text:      msg.Message,
+		Timestamp: time.Unix(int64(msg.Date), 0),
+		IsMe:      msg.Out,
+		Unread:    !msg.Out && msg.MediaUnread,
+	}
+
+	if msg.Out {
+		domainMsg.From = "Me"
+	} else if msg.PostAuthor != "" {
+		// Channel posts may not have FromID; Telegram provides PostAuthor string.
+		domainMsg.From = msg.PostAuthor
+	} else if msg.FromID != nil {
+		switch from := msg.FromID.(type) {
+		case *tg.PeerUser:
+			if user, ok := entities.Users[from.UserID]; ok {
+				domainMsg.From = getUserName(*user)
+			} else {
+				domainMsg.From = "Unknown"
+			}
+		case *tg.PeerChat:
+			if chat, ok := entities.Chats[from.ChatID]; ok {
+				domainMsg.From = chat.Title
+			} else {
+				domainMsg.From = "Unknown"
+			}
+		case *tg.PeerChannel:
+			if ch, ok := entities.Channels[from.ChannelID]; ok {
+				domainMsg.From = ch.Title
+			} else {
+				domainMsg.From = "Unknown"
+			}
+		default:
+			domainMsg.From = "Unknown"
+		}
+	} else {
+		// Service/system messages or channel posts without PostAuthor.
+		switch peer := msg.PeerID.(type) {
+		case *tg.PeerChannel:
+			if ch, ok := entities.Channels[peer.ChannelID]; ok {
+				domainMsg.From = ch.Title
+			} else {
+				domainMsg.From = "Channel"
+			}
+		case *tg.PeerChat:
+			if chat, ok := entities.Chats[peer.ChatID]; ok {
+				domainMsg.From = chat.Title
+			} else {
+				domainMsg.From = "System"
+			}
+		default:
+			domainMsg.From = "System"
+		}
+	}
+
+	if c.updateHandler != nil {
+		c.updateHandler(domainMsg)
+	}
 }

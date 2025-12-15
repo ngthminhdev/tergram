@@ -9,6 +9,7 @@ import (
 	"strings"
 	"tergram/internal/domain"
 	"tergram/internal/telegram"
+	styles "tergram/internal/ui"
 	"tergram/internal/ui/components/chatlist"
 	"tergram/internal/ui/components/input"
 	"tergram/internal/ui/components/messages"
@@ -18,6 +19,18 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+)
+
+// Pre-computed styles to avoid allocations in View()
+var (
+	overlayStyle = lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			Padding(2, 4).
+			Width(60).
+			Align(lipgloss.Center)
+
+	titleTextStyle = lipgloss.NewStyle().
+			Bold(true)
 )
 
 type focusArea int
@@ -61,6 +74,7 @@ type Model struct {
 	currentChatID string
 	lastLoadTime  time.Time
 	lastSendTime  time.Time
+	send          func(tea.Msg)
 
 	isMock       bool
 	mockMessages map[string][]domain.Message
@@ -72,11 +86,15 @@ type AuthCodeNeededMsg struct{}
 type AuthPasswordNeededMsg struct{}
 type AuthErrorMsg struct{ Err error }
 type ChatsLoadedMsg struct{ Chats []domain.Chat }
-type MessagesLoadedMsg struct{ Messages []domain.Message }
+type MessagesLoadedMsg struct {
+	Messages       []domain.Message
+	ScrollToBottom bool
+}
 type MessageSentMsg struct{}
 type ErrorMsg struct{ Err error }
 type RefreshChatsMsg struct{}
 type RefreshMessagesMsg struct{}
+type NewMessageMsg struct{ Message domain.Message }
 
 func NewMockModel() Model {
 	mockChats, mockMessages := newMockData()
@@ -106,9 +124,10 @@ func NewMockModel() Model {
 	return m
 }
 
-func NewWithTelegram(apiID int, apiHash, phone string) Model {
+func NewWithTelegram(apiID int, apiHash, phone string, send func(tea.Msg)) Model {
 	tgClient := telegram.NewClient(apiID, apiHash, phone)
-	return Model{
+
+	m := Model{
 		keys:         DefaultKeyMap(),
 		focus:        focusChatList,
 		chats:        chatlist.New([]domain.Chat{}),
@@ -120,7 +139,18 @@ func NewWithTelegram(apiID int, apiHash, phone string) Model {
 		ctx:          context.Background(),
 		codeChan:     make(chan string, 1),
 		passwordChan: make(chan string, 1),
+		send:         send,
 	}
+
+	// Set up update handler for incoming messages
+	// Use `send` directly (not m.send) because m is passed by value
+	tgClient.SetUpdateHandler(func(msg domain.Message) {
+		if send != nil {
+			send(NewMessageMsg{Message: msg})
+		}
+	})
+
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
@@ -130,16 +160,26 @@ func (m Model) Init() tea.Cmd {
 	}
 
 	return func() tea.Msg {
-		// Channel to receive auth result
-		authResult := make(chan tea.Msg, 1)
-
-		// Start auth in goroutine
+		// Run auth in goroutine with message passing
 		go func() {
+			// If there's no saved session yet, show code prompt UI early.
+			// This avoids looking "stuck" while Telegram is sending the code.
+			if m.send != nil {
+				if homeDir, err := os.UserHomeDir(); err == nil {
+					sessionPath := filepath.Join(homeDir, ".tergram", "session.json")
+					if _, err := os.Stat(sessionPath); err != nil && os.IsNotExist(err) {
+						m.send(AuthCodeNeededMsg{})
+					}
+				}
+			}
+
 			err := m.tgClient.Auth(m.ctx,
 				// Code prompt
 				func() (string, error) {
-					// Signal that code is needed
-					authResult <- AuthCodeNeededMsg{}
+					// Signal UI that code is needed (only if no session)
+					if m.send != nil {
+						m.send(AuthCodeNeededMsg{})
+					}
 
 					// Wait for code from channel
 					code, ok := <-m.codeChan
@@ -150,8 +190,10 @@ func (m Model) Init() tea.Cmd {
 				},
 				// Password prompt (for 2FA)
 				func() (string, error) {
-					// Signal that password is needed
-					authResult <- AuthPasswordNeededMsg{}
+					// Signal UI that password is needed
+					if m.send != nil {
+						m.send(AuthPasswordNeededMsg{})
+					}
 
 					// Wait for password from channel
 					password, ok := <-m.passwordChan
@@ -163,21 +205,19 @@ func (m Model) Init() tea.Cmd {
 			)
 
 			if err != nil {
-				authResult <- AuthErrorMsg{Err: err}
+				if m.send != nil {
+					m.send(AuthErrorMsg{Err: err})
+				}
 				return
 			}
 
-			authResult <- AuthSuccessMsg{}
+			if m.send != nil {
+				m.send(AuthSuccessMsg{})
+			}
 		}()
 
-		// Wait for first auth message (either success or code needed)
-		select {
-		case msg := <-authResult:
-			return msg
-		case <-time.After(3 * time.Second):
-			// Timeout - assume need code
-			return AuthCodeNeededMsg{}
-		}
+		// Return nil immediately - messages will come via program.Send()
+		return nil
 	}
 }
 
@@ -191,9 +231,9 @@ func (m *Model) loadChats() tea.Msg {
 		return ErrorMsg{Err: fmt.Errorf("load chats: %w", err)}
 	}
 	// Limit to 20 chats
-	if len(chats) > 20 {
-		chats = chats[:20]
-	}
+	// if len(chats) > 20 {
+	// 	chats = chats[:20]
+	// }
 	return ChatsLoadedMsg{Chats: chats}
 }
 
@@ -228,6 +268,19 @@ func (m *Model) loadMessages(chatID string) tea.Cmd {
 			return ErrorMsg{Err: fmt.Errorf("load messages: %w", err)}
 		}
 		return MessagesLoadedMsg{Messages: msgs}
+	}
+}
+
+func (m *Model) loadMessagesAfterSend(chatID string) tea.Cmd {
+	return func() tea.Msg {
+		if m.tgClient == nil {
+			return nil
+		}
+		msgs, err := m.tgClient.GetMessages(m.ctx, chatID, 100)
+		if err != nil {
+			return ErrorMsg{Err: fmt.Errorf("load messages: %w", err)}
+		}
+		return MessagesLoadedMsg{Messages: msgs, ScrollToBottom: true}
 	}
 }
 
@@ -349,6 +402,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Refresh - update without changing scroll position
 			m.messages.UpdateMessages(msg.Messages)
 		}
+		if msg.ScrollToBottom {
+			m.messages.ScrollToBottom()
+		}
 
 		m.statusBar.SetChat(chatTitle)
 		m.statusBar.SetStatus("")
@@ -364,8 +420,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickRefreshMessages()
 
 	case MessageSentMsg:
-		// Reload messages immediately after sending (will scroll to bottom)
-		return m, m.loadMessages(m.currentChatID)
+		// Reload messages immediately after sending and scroll to bottom.
+		return m, m.loadMessagesAfterSend(m.currentChatID)
+
+	case NewMessageMsg:
+		// New message received via dispatcher
+		if m.messages.ChatID() == msg.Message.ChatID {
+			m.messages.AddMessage(msg.Message)
+		}
+		return m, nil
 
 	case ErrorMsg:
 		m.statusBar.SetStatus(fmt.Sprintf("Error: %v", msg.Err))
@@ -441,18 +504,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.codeInput = ""
 					m.statusBar.SetStatus("Authenticating...")
 
-					// Send code to auth goroutine
-					m.codeChan <- code
-
-					// Wait for auth result
-					return m, func() tea.Msg {
-						time.Sleep(2 * time.Second)
-						// Check if authenticated
-						if m.tgClient != nil && m.tgClient.IsAuthed() {
-							return AuthSuccessMsg{}
-						}
-						return AuthErrorMsg{Err: fmt.Errorf("authentication failed")}
+					// Ensure we don't block if a previous value is still buffered.
+					select {
+					case <-m.codeChan:
+					default:
 					}
+					m.codeChan <- code
+					// Auth goroutine will emit AuthSuccessMsg/AuthErrorMsg.
+					return m, nil
 				}
 			case "backspace", "delete":
 				if len(m.codeInput) > 0 {
@@ -475,18 +534,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.passwordInput = ""
 					m.statusBar.SetStatus("Verifying password...")
 
-					// Send password to auth goroutine
-					m.passwordChan <- password
-
-					// Wait for auth result
-					return m, func() tea.Msg {
-						time.Sleep(2 * time.Second)
-						// Check if authenticated
-						if m.tgClient != nil && m.tgClient.IsAuthed() {
-							return AuthSuccessMsg{}
-						}
-						return AuthErrorMsg{Err: fmt.Errorf("authentication failed")}
+					// Ensure we don't block if a previous value is still buffered.
+					select {
+					case <-m.passwordChan:
+					default:
 					}
+					m.passwordChan <- password
+					// Auth goroutine will emit AuthSuccessMsg/AuthErrorMsg.
+					return m, nil
 				}
 			case "backspace", "delete":
 				if len(m.passwordInput) > 0 {
@@ -650,12 +705,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) View() string {
 	// Auth screens with overlay style
 	if m.authState == authStateWaitingCode {
-		overlay := lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("6")).
-			Padding(2, 4).
-			Width(60).
-			Align(lipgloss.Center)
+		overlay := overlayStyle.Copy().BorderForeground(lipgloss.Color("6"))
 
 		content := fmt.Sprintf("🔐 Telegram Authentication\n\n"+
 			"Enter auth code: %s\n\n"+
@@ -671,18 +721,10 @@ func (m Model) View() string {
 	}
 
 	if m.authState == authStateWaitingPassword {
-		overlay := lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("6")).
-			Padding(2, 4).
-			Width(60).
-			Align(lipgloss.Center)
+		overlay := overlayStyle.Copy().BorderForeground(lipgloss.Color("6"))
 
 		// Mask password with asterisks
-		maskedPassword := ""
-		for range m.passwordInput {
-			maskedPassword += "*"
-		}
+		maskedPassword := strings.Repeat("*", len(m.passwordInput))
 
 		content := fmt.Sprintf("🔐 Two-Factor Authentication\n\n"+
 			"Enter 2FA password: %s\n\n"+
@@ -698,12 +740,7 @@ func (m Model) View() string {
 	}
 
 	if m.authState == authStateInit {
-		overlay := lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("3")).
-			Padding(2, 4).
-			Width(60).
-			Align(lipgloss.Center)
+		overlay := overlayStyle.Copy().BorderForeground(lipgloss.Color("3"))
 
 		overlayBox := overlay.Render("🔄 Authenticating with Telegram...\n\nPlease wait...")
 
@@ -714,12 +751,7 @@ func (m Model) View() string {
 	}
 
 	if m.authState == authStateError {
-		overlay := lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("1")).
-			Padding(2, 4).
-			Width(60).
-			Align(lipgloss.Center)
+		overlay := overlayStyle.Copy().BorderForeground(lipgloss.Color("1"))
 
 		content := fmt.Sprintf("❌ Authentication Error\n\n%v\n\nPress q to quit", m.authError)
 		overlayBox := overlay.Render(content)
@@ -735,24 +767,21 @@ func (m Model) View() string {
 	}
 
 	// Create title bar with padding
-	titleText := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#eee8d5")). // Base2
-		Bold(true).
-		Render("╔═══ TERGRAM ═══╗")
+	titleText := titleTextStyle.Foreground(styles.Base2).Render("╔═══ TERGRAM ═══╗")
 
 	titleBar := lipgloss.NewStyle().
 		Width(m.width).
-		Background(lipgloss.Color("#002b36")). // Base03
+		Background(styles.Base03).
 		PaddingTop(1).
 		Align(lipgloss.Center).
 		Render(titleText)
 
 	// Left panel with focus outline (4 sides)
 	leftBorder := lipgloss.NormalBorder()
-	leftBorderColor := lipgloss.Color("#586e75") // Base01
+	leftBorderColor := styles.Base01
 	if m.focus == focusChatList {
 		leftBorder = lipgloss.ThickBorder()
-		leftBorderColor = lipgloss.Color("#2aa198") // Cyan
+		leftBorderColor = styles.Cyan
 	}
 
 	left := lipgloss.NewStyle().
@@ -764,10 +793,10 @@ func (m Model) View() string {
 
 	// Right panel with focus outline (4 sides)
 	rightBorder := lipgloss.NormalBorder()
-	rightBorderColor := lipgloss.Color("#586e75") // Base01
+	rightBorderColor := styles.Base01
 	if m.focus == focusMessages || m.focus == focusInput {
 		rightBorder = lipgloss.ThickBorder()
-		rightBorderColor = lipgloss.Color("#2aa198") // Cyan
+		rightBorderColor = styles.Cyan
 	}
 
 	messagesView := m.messages.View()
@@ -791,7 +820,7 @@ func (m Model) View() string {
 	// Create border around everything
 	contentWithBorder := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#586e75")). // Base01
+		BorderForeground(styles.Base01).
 		Render(main)
 
 	// Add title bar at top and status bar at bottom

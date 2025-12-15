@@ -13,48 +13,54 @@ import (
 )
 
 var (
-	// Bearded Solarized theme colors
+	// Dracula+ theme colors
 	// My messages - cyan accent
 	myMessageStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#839496")). // base0
-			Background(lipgloss.Color("#073642")). // base02
+			Foreground(styles.Base2).
+			Background(styles.Base02).
 			Padding(0, 1).
 			MarginTop(0).
 			MarginBottom(1).
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#2aa198")) // cyan
+			BorderForeground(styles.Cyan)
 
 	// Their messages - blue accent
 	theirMessageStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#839496")). // base0
-				Background(lipgloss.Color("#002b36")). // base03
+				Foreground(styles.Base2).
+				Background(styles.Base03).
 				Padding(0, 1).
 				MarginTop(0).
 				MarginBottom(1).
 				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#268bd2")) // blue
+				BorderForeground(styles.Violet)
 
-	timestampStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#586e75")). // base01
-			Faint(true)
+	myTimestampStyle = lipgloss.NewStyle().
+				Foreground(styles.Base01).
+				Background(styles.Base02).
+				Faint(true)
+
+	theirTimestampStyle = lipgloss.NewStyle().
+				Foreground(styles.Base01).
+				Background(styles.Base03).
+				Faint(true)
 
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("#b58900")). // yellow
-			Background(lipgloss.Color("#073642")). // base02
+			Foreground(styles.Yellow).
+			Background(styles.Base02).
 			Padding(0, 1).
 			Width(100)
 
-	// Solarized accent colors for different users
+	// Accent colors for different users (Dracula+)
 	userColors = []string{
-		"#268bd2", // blue
-		"#2aa198", // cyan
-		"#859900", // green
-		"#b58900", // yellow
-		"#cb4b16", // orange
-		"#dc322f", // red
-		"#d33682", // magenta
-		"#6c71c4", // violet
+		"#8BE9FD", // cyan
+		"#50FA7B", // green
+		"#F1FA8C", // yellow
+		"#FFB86C", // orange
+		"#FF5555", // red
+		"#FF79C6", // pink
+		"#BD93F9", // purple
+		"#6272A4", // comment blue
 	}
 )
 
@@ -76,12 +82,18 @@ func getUserColor(username string) string {
 }
 
 type Model struct {
-	viewport viewport.Model
-	messages []domain.Message
-	chatID   string
-	chatName string
-	width    int
-	height   int
+	viewport      viewport.Model
+	messages      []domain.Message
+	chatID        string
+	chatName      string
+	width         int
+	height        int
+	cachedContent string
+	contentDirty  bool
+}
+
+func (m *Model) ScrollToBottom() {
+	m.viewport.GotoBottom()
 }
 
 func New() Model {
@@ -154,6 +166,7 @@ func (m Model) View() string {
 }
 
 func (m *Model) SetSize(w, h int) {
+	widthChanged := m.width != w
 	m.width = w
 	m.height = h
 	m.viewport.Width = w
@@ -163,27 +176,41 @@ func (m *Model) SetSize(w, h int) {
 		viewH = 0
 	}
 	m.viewport.Height = viewH
-	m.updateContent()
+	// Re-render if width changed OR if content was never rendered (has messages but viewport empty)
+	if widthChanged || (len(m.messages) > 0 && m.contentDirty) {
+		m.contentDirty = true
+		m.updateContent()
+	}
 }
 
 func (m *Model) SetChat(chatID, chatName string, messages []domain.Message) {
 	m.chatID = chatID
 	m.chatName = chatName
 	m.messages = messages
-	m.updateContent()
-	// Only go to bottom on initial load (new chat)
-	if len(messages) > 0 {
-		m.viewport.GotoBottom()
+	m.contentDirty = true
+	if m.width > 0 {
+		m.updateContent()
+		// Only go to bottom on initial load (new chat)
+		if len(messages) > 0 {
+			m.viewport.GotoBottom()
+		}
 	}
 }
 
 // UpdateMessages updates messages without changing scroll position
 func (m *Model) UpdateMessages(messages []domain.Message) {
+	// Skip if same message count (likely no change)
+	if len(messages) == len(m.messages) {
+		return
+	}
 	// Save current scroll position
 	yOffset := m.viewport.YOffset
 
 	m.messages = messages
-	m.updateContent()
+	m.contentDirty = true
+	if m.width > 0 {
+		m.updateContent()
+	}
 
 	// Restore scroll position
 	m.viewport.YOffset = yOffset
@@ -191,9 +218,12 @@ func (m *Model) UpdateMessages(messages []domain.Message) {
 
 func (m *Model) AddMessage(msg domain.Message) {
 	m.messages = append(m.messages, msg)
-	m.updateContent()
-	// Go to bottom when adding new message (user sent or received while at bottom)
-	m.viewport.GotoBottom()
+	m.contentDirty = true
+	if m.width > 0 {
+		m.updateContent()
+		// Go to bottom when adding new message (user sent or received while at bottom)
+		m.viewport.GotoBottom()
+	}
 }
 
 func (m Model) ChatID() string {
@@ -201,10 +231,25 @@ func (m Model) ChatID() string {
 }
 
 func (m *Model) updateContent() {
+	if !m.contentDirty {
+		return
+	}
+	// Guard against zero-width viewport (not yet sized)
+	if m.width <= 0 {
+		return
+	}
+	m.contentDirty = false
+
 	var content strings.Builder
+	content.Grow(len(m.messages) * 200) // Pre-allocate buffer
 
 	for _, msg := range m.messages {
-		timeStr := timestampStyle.Render(msg.Timestamp.Format("15:04"))
+		var timeStr string
+		if msg.IsMe {
+			timeStr = myTimestampStyle.Render(msg.Timestamp.Format("15:04"))
+		} else {
+			timeStr = theirTimestampStyle.Render(msg.Timestamp.Format("15:04"))
+		}
 
 		// Skip "System:" prefix
 		displayName := msg.From
@@ -232,7 +277,8 @@ func (m *Model) updateContent() {
 			var unreadIndicator string
 			if msg.Unread {
 				unreadIndicator = lipgloss.NewStyle().
-					Foreground(lipgloss.Color("#dc322f")). // red
+					Foreground(styles.Red).
+					Background(styles.Base03).
 					Bold(true).
 					Render("● ")
 			}
@@ -242,6 +288,7 @@ func (m *Model) updateContent() {
 				userColor := getUserColor(displayName)
 				nameStyle := lipgloss.NewStyle().
 					Foreground(lipgloss.Color(userColor)).
+					Background(styles.Base03).
 					Bold(true)
 				coloredName := nameStyle.Render(displayName)
 
@@ -258,7 +305,7 @@ func (m *Model) updateContent() {
 
 			// Add red border for unread messages
 			if msg.Unread {
-				msgStyle = msgStyle.Copy().BorderForeground(lipgloss.Color("#dc322f"))
+				msgStyle = msgStyle.Copy().BorderForeground(styles.Red)
 			}
 
 			line := msgStyle.Width(m.width/2 - 4).Render(text)

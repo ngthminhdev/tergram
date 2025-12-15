@@ -2,25 +2,27 @@ package styles
 
 import "github.com/charmbracelet/lipgloss"
 
-// Solarized (bearded) palette
+// Dracula+ palette (terminal-friendly)
 var (
-	Base03 = lipgloss.Color("#002b36")
-	Base02 = lipgloss.Color("#073642")
-	Base01 = lipgloss.Color("#586e75")
-	Base00 = lipgloss.Color("#657b83")
-	Base0  = lipgloss.Color("#839496")
-	Base1  = lipgloss.Color("#93a1a1")
-	Base2  = lipgloss.Color("#eee8d5")
-	Base3  = lipgloss.Color("#fdf6e3")
+	// Base/neutral
+	Base03 = lipgloss.Color("#282A36") // background
+	Base02 = lipgloss.Color("#44475A") // current line / panels
+	Base01 = lipgloss.Color("#6272A4") // comments / muted
+	Base00 = lipgloss.Color("#3A3C4E") // subtle contrast
+	Base0  = lipgloss.Color("#F8F8F2") // foreground
+	Base1  = lipgloss.Color("#E6E6E0") // softer foreground
+	Base2  = lipgloss.Color("#F8F8F2") // strong foreground
+	Base3  = lipgloss.Color("#FFFFFF") // brightest
 
-	Yellow  = lipgloss.Color("#b58900")
-	Orange  = lipgloss.Color("#cb4b16")
-	Red     = lipgloss.Color("#dc322f")
-	Magenta = lipgloss.Color("#d33682")
-	Violet  = lipgloss.Color("#6c71c4")
-	Blue    = lipgloss.Color("#268bd2")
-	Cyan    = lipgloss.Color("#2aa198")
-	Green   = lipgloss.Color("#859900")
+	// Accents
+	Yellow  = lipgloss.Color("#F1FA8C")
+	Orange  = lipgloss.Color("#FFB86C")
+	Red     = lipgloss.Color("#FF5555")
+	Magenta = lipgloss.Color("#FF79C6")
+	Violet  = lipgloss.Color("#BD93F9")
+	Blue    = lipgloss.Color("#6272A4")
+	Cyan    = lipgloss.Color("#8BE9FD")
+	Green   = lipgloss.Color("#50FA7B")
 )
 
 var (

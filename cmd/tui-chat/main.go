@@ -34,8 +34,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	p := tea.NewProgram(
-		app.NewWithTelegram(apiID, apiHash, phone),
+	var p *tea.Program
+	send := func(msg tea.Msg) {
+		if p != nil {
+			p.Send(msg)
+		}
+	}
+
+	p = tea.NewProgram(
+		app.NewWithTelegram(apiID, apiHash, phone, send),
 		tea.WithAltScreen(),
 	)
 

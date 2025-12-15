@@ -71,8 +71,8 @@ func DefaultKeyMap() KeyMap {
 			key.WithHelp("x", "delete session"),
 		),
 		Quit: key.NewBinding(
-			key.WithKeys("ctrl+c", "q"),
-			key.WithHelp("ctrl+c/q", "quit"),
+			key.WithKeys("ctrl+c"),
+			key.WithHelp("ctrl+c", "quit"),
 		),
 	}
 }

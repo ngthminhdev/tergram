@@ -20,9 +20,9 @@ type chatItem struct {
 func (i chatItem) Title() string { return i.chat.Title }
 func (i chatItem) Description() string {
 	if i.chat.UnreadCount > 0 {
-		// Highlight unread with orange color
+		// Highlight unread with theme accent
 		unreadStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#cb4b16")). // Orange
+			Foreground(styles.Orange).
 			Bold(true)
 		return unreadStyle.Render(fmt.Sprintf("● %d │ %s", i.chat.UnreadCount, i.chat.Last))
 	}
@@ -46,11 +46,14 @@ func New(chats []domain.Chat) Model {
 	// Create custom delegate with separator
 	delegate := list.NewDefaultDelegate()
 	delegate.Styles.SelectedTitle = delegate.Styles.SelectedTitle.
-		Foreground(styles.Cyan).
-		BorderForeground(styles.Cyan)
+		Foreground(styles.Base2).
+		Background(styles.Base02).
+		Bold(true).
+		BorderForeground(styles.Violet)
 	delegate.Styles.SelectedDesc = delegate.Styles.SelectedDesc.
 		Foreground(styles.Base1).
-		BorderForeground(styles.Cyan)
+		Background(styles.Base02).
+		BorderForeground(styles.Violet)
 
 	// Add separator line between items
 	delegate.SetSpacing(1)
@@ -134,7 +137,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 func (m *Model) applyFilter(filter string) {
 	filter = strings.ToLower(strings.TrimSpace(filter))
 
-	items := make([]list.Item, 0)
+	items := make([]list.Item, 0, len(m.allChats))
 	for _, chat := range m.allChats {
 		if filter == "" || strings.Contains(strings.ToLower(chat.Title), filter) {
 			items = append(items, chatItem{chat: chat})
