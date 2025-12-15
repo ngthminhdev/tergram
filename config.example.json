@@ -1,0 +1,6 @@
+{
+  "telegram_api_id": 0,
+  "telegram_api_hash": "your_api_hash_here",
+  "session_file": ".telegram_session",
+  "note": "Get your API credentials from https://my.telegram.org/apps"
+}
