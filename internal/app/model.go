@@ -508,7 +508,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.focus = focusMessages
 				m.statusBar.SetFocus(statusbar.FocusMessages)
 				return m, nil
-			case "ctrl+j": // Ctrl+Enter to send (Enter now creates newline)
+			case "ctrl+j": // Ctrl+j for newline
+				// Manually insert newline into textarea
+				m.input.InsertNewline()
+				return m, nil
+			case "enter": // Enter to send
 				// Send message via Telegram
 				if text := m.input.Value(); text != "" {
 					// Add optimistic message
@@ -529,6 +533,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.statusBar.SetFocus(statusbar.FocusMessages)
 				return m, tea.Batch(cmds...)
 			}
+			// Pass other keys to textarea
 			m.input, cmd = m.input.Update(msg)
 			return m, cmd
 		}

@@ -73,7 +73,7 @@ func (m Model) View() string {
 			Background(styles.Base03).
 			Padding(0, 1).
 			Width(m.width).
-			Height(3).
+			Height(8).
 			Render(hint)
 		return inactiveBox
 	}
@@ -143,4 +143,8 @@ func (m *Model) Reset() {
 
 func (m Model) Active() bool {
 	return m.active
+}
+
+func (m *Model) InsertNewline() {
+	m.textArea.InsertString("\n")
 }

@@ -76,7 +76,7 @@ func (m Model) View() string {
 		help = "j/k:scroll • i:insert • h:back • r:reload"
 	case FocusInput:
 		focusText = "INSERT"
-		help = "esc:normal • enter:newline • ctrl+j:send"
+		help = "esc:normal • ctrl+j:newline • enter:send"
 	}
 
 	mode = fmt.Sprintf(" MODE: %s (Vim style) | UTF-8 ", focusText)
