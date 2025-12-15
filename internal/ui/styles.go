@@ -10,14 +10,11 @@ var (
 	Black       = lipgloss.Color("#000000")
 	Gray        = lipgloss.Color("#333333")
 
-	// Panel with green border
+	// Panel without border (border is on outer container)
 	Panel = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(GreenMuted).
 		Padding(0, 1)
 
-	PanelFocused = Panel.Copy().
-			BorderForeground(GreenBright)
+	PanelFocused = Panel.Copy()
 
 	// Header style
 	Header = lipgloss.NewStyle().

@@ -56,7 +56,7 @@ func (m Model) View() string {
 	if !m.active {
 		hint := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#666666")).
-			Render("[ Write a message... ]")
+			Render("[ Press \"i\" to write a message... ]")
 		content = prompt + hint
 	} else {
 		content = prompt + m.textInput.View()

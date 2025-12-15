@@ -9,7 +9,6 @@ import (
 	"strings"
 	"tergram/internal/domain"
 	"tergram/internal/telegram"
-	styles "tergram/internal/ui"
 	"tergram/internal/ui/components/chatlist"
 	"tergram/internal/ui/components/input"
 	"tergram/internal/ui/components/messages"
@@ -299,7 +298,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.chats.IsEmpty() {
 			m.chats = chatlist.New(msg.Chats)
 			if m.layout.LeftW > 0 {
-				m.chats.SetSize(m.layout.LeftW-2, m.layout.ContentH-4)
+				leftContentW := m.layout.LeftW - 2
+				if leftContentW < 1 {
+					leftContentW = 1
+				}
+				m.chats.SetSize(leftContentW, m.layout.ContentH-2)
 			}
 		} else {
 			m.chats.SetChats(msg.Chats)
@@ -364,34 +367,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.layout = computeLayout(m.width, m.height)
 
-		// Update component sizes.
-		// Panels use `styles.Panel` (rounded border + padding(0,1)) => -4 cols content, -2 rows content.
-		leftContentW := m.layout.LeftW - 4
+		// Update component sizes (accounting for borders)
+		// Left panel: full LeftW, components inside handle their own width
+		leftContentW := m.layout.LeftW - 2
 		if leftContentW < 1 {
 			leftContentW = 1
 		}
-		leftContentH := m.layout.ContentH - 2
-		if leftContentH < 1 {
-			leftContentH = 1
-		}
 
-		rightContentW := m.layout.RightW - 4
+		// Right panel: full RightW minus separator
+		rightContentW := m.layout.RightW - 2
 		if rightContentW < 1 {
 			rightContentW = 1
 		}
-		rightContentH := m.layout.ContentH - 2
-		if rightContentH < 1 {
-			rightContentH = 1
-		}
 
-		// Input box currently renders as a bordered block ~3 lines tall.
-		inputH := 3
-		messagesH := rightContentH - inputH
+		// Input box is ~4 lines (with border)
+		inputH := 4
+		messagesH := m.layout.ContentH - inputH - 2
 		if messagesH < 1 {
 			messagesH = 1
 		}
 
-		m.chats.SetSize(leftContentW, leftContentH)
+		m.chats.SetSize(leftContentW, m.layout.ContentH-2)
 		m.messages.SetSize(rightContentW, messagesH)
 		m.input.SetSize(rightContentW)
 		m.statusBar.SetSize(m.width)
@@ -713,34 +709,30 @@ func (m Model) View() string {
 		return "Loading..."
 	}
 
-	// Create title bar (always fit screen width)
-	titleStyle := lipgloss.NewStyle().
+	// Create title bar
+	titleText := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#00ff00")).
-		Background(lipgloss.Color("#000000")).
-		Bold(true)
+		Bold(true).
+		Render("╔═══ TERGRAM ═══╗")
 
-	title := titleStyle.Render("╔═══ TERGRAM ═══╗")
 	titleBar := lipgloss.NewStyle().
 		Width(m.width).
+		Background(lipgloss.Color("#000000")).
 		Align(lipgloss.Center).
-		Render(title)
+		Render(titleText)
 
-	// Left panel - chat list
-	leftStyle := styles.Panel
-	if m.focus == focusChatList {
-		leftStyle = styles.PanelFocused
-	}
-	left := leftStyle.
+	// Left panel - chat list (no extra border)
+	left := lipgloss.NewStyle().
 		Width(m.layout.LeftW).
 		Height(m.layout.ContentH).
 		Render(m.chats.View())
 
-	// Right panel - messages + input
-	rightStyle := styles.Panel
-	if m.focus == focusMessages || m.focus == focusInput {
-		rightStyle = styles.PanelFocused
-	}
+	// Vertical separator
+	separator := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#00aa00")).
+		Render("│")
 
+	// Right panel - messages + input
 	messagesView := m.messages.View()
 	inputView := m.input.View()
 	rightContent := lipgloss.JoinVertical(
@@ -749,20 +741,18 @@ func (m Model) View() string {
 		inputView,
 	)
 
-	right := rightStyle.
+	right := lipgloss.NewStyle().
 		Width(m.layout.RightW).
 		Height(m.layout.ContentH).
 		Render(rightContent)
 
-	// Combine panels
-	main := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	// Combine panels with separator
+	main := lipgloss.JoinHorizontal(lipgloss.Top, left, separator, right)
 
-	// Create border around main content
+	// Create border around everything
 	contentWithBorder := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("#00aa00")).
-		Width(m.width).
-		Height(m.layout.ContentH + 2).
 		Render(main)
 
 	// Add title bar at top and status bar at bottom
