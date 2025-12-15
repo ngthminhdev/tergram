@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"tergram/internal/domain"
+	styles "tergram/internal/ui"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/list"
@@ -19,7 +20,11 @@ type chatItem struct {
 func (i chatItem) Title() string { return i.chat.Title }
 func (i chatItem) Description() string {
 	if i.chat.UnreadCount > 0 {
-		return fmt.Sprintf("● %d │ %s", i.chat.UnreadCount, i.chat.Last)
+		// Highlight unread with orange color
+		unreadStyle := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#cb4b16")). // Orange
+			Bold(true)
+		return unreadStyle.Render(fmt.Sprintf("● %d │ %s", i.chat.UnreadCount, i.chat.Last))
 	}
 	return i.chat.Last
 }
@@ -38,7 +43,19 @@ func New(chats []domain.Chat) Model {
 		items = append(items, chatItem{chat: c})
 	}
 
-	l := list.New(items, list.NewDefaultDelegate(), 0, 0)
+	// Create custom delegate with separator
+	delegate := list.NewDefaultDelegate()
+	delegate.Styles.SelectedTitle = delegate.Styles.SelectedTitle.
+		Foreground(styles.Cyan).
+		BorderForeground(styles.Cyan)
+	delegate.Styles.SelectedDesc = delegate.Styles.SelectedDesc.
+		Foreground(styles.Base1).
+		BorderForeground(styles.Cyan)
+
+	// Add separator line between items
+	delegate.SetSpacing(1)
+
+	l := list.New(items, delegate, 0, 0)
 	l.Title = "" // Remove default title
 	l.SetShowStatusBar(false)
 	l.SetFilteringEnabled(false)
@@ -150,23 +167,18 @@ func (m Model) View() string {
 	}
 
 	// Header with account info
-	header := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#00ff00")).
-		Background(lipgloss.Color("#000000")).
-		Bold(true).
-		Render("🟢 MY_ACCOUNT\nActive | Online")
+	header := styles.AccountHeader.Render("TERGRAM")
 
 	headerBox := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#00aa00")).
+		BorderForeground(styles.Cyan).
+		Background(styles.Base02).
 		Padding(0, 1).
 		Width(availableW).
 		Render(header)
 
 	if m.filtering {
-		filterPrompt := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#00ff00")).
-			Render("Filter: ")
+		filterPrompt := styles.AccentText.Render("Filter: ")
 		return lipgloss.JoinVertical(lipgloss.Left,
 			headerBox,
 			"",

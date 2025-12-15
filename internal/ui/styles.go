@@ -2,14 +2,28 @@ package styles
 
 import "github.com/charmbracelet/lipgloss"
 
+// Solarized (bearded) palette
 var (
-	// Terminal green theme colors
-	GreenBright = lipgloss.Color("#00ff00")
-	GreenDark   = lipgloss.Color("#00aa00")
-	GreenMuted  = lipgloss.Color("#006600")
-	Black       = lipgloss.Color("#000000")
-	Gray        = lipgloss.Color("#333333")
+	Base03 = lipgloss.Color("#002b36")
+	Base02 = lipgloss.Color("#073642")
+	Base01 = lipgloss.Color("#586e75")
+	Base00 = lipgloss.Color("#657b83")
+	Base0  = lipgloss.Color("#839496")
+	Base1  = lipgloss.Color("#93a1a1")
+	Base2  = lipgloss.Color("#eee8d5")
+	Base3  = lipgloss.Color("#fdf6e3")
 
+	Yellow  = lipgloss.Color("#b58900")
+	Orange  = lipgloss.Color("#cb4b16")
+	Red     = lipgloss.Color("#dc322f")
+	Magenta = lipgloss.Color("#d33682")
+	Violet  = lipgloss.Color("#6c71c4")
+	Blue    = lipgloss.Color("#268bd2")
+	Cyan    = lipgloss.Color("#2aa198")
+	Green   = lipgloss.Color("#859900")
+)
+
+var (
 	// Panel without border (border is on outer container)
 	Panel = lipgloss.NewStyle().
 		Padding(0, 1)
@@ -19,13 +33,28 @@ var (
 	// Header style
 	Header = lipgloss.NewStyle().
 		Bold(true).
-		Foreground(GreenBright).
-		Background(Black).
+		Foreground(Base2).
+		Background(Base02).
 		Padding(0, 1)
 
 	// User account header
 	AccountHeader = lipgloss.NewStyle().
-			Foreground(GreenBright).
-			Background(Black).
+			Foreground(Cyan).
+			Background(Base02).
+			Bold(true)
+
+	// Muted helper text
+	Muted = lipgloss.NewStyle().
+		Foreground(Base01)
+
+	AccentText = lipgloss.NewStyle().
+			Foreground(Cyan)
+
+	WarningText = lipgloss.NewStyle().
+			Foreground(Orange)
+
+	TitleBar = lipgloss.NewStyle().
+			Foreground(Base2).
+			Background(Base03).
 			Bold(true)
 )

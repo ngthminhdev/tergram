@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"tergram/internal/domain"
+	styles "tergram/internal/ui"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -13,7 +14,7 @@ import (
 
 var (
 	// Bearded Solarized theme colors
-	// My messages - green/teal accent
+	// My messages - cyan accent
 	myMessageStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#839496")). // base0
 			Background(lipgloss.Color("#073642")). // base02
@@ -122,36 +123,21 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) View() string {
-	// Header with chat name and type
-	chatType := "PUBLIC"
-	if m.chatName == "Mom" || m.chatName == "Boss" {
-		chatType = "PRIVATE"
-	}
-
-	header := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#00ff00")).
-		Bold(true).
-		Render(fmt.Sprintf("%s  %s", m.chatName, chatType))
-
-	memberCount := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#666666")).
-		Render("3 members | 2 online")
-
-	headerContent := lipgloss.JoinVertical(lipgloss.Left, header, memberCount)
+	// Header with just chat name
+	header := styles.Header.Render(m.chatName)
 
 	headerBox := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#00aa00")).
+		BorderForeground(styles.Cyan).
+		Background(styles.Base02).
 		Padding(0, 1).
 		Width(m.width).
-		Render(headerContent)
+		Render(header)
 
 	headerText := headerBox
 
 	if len(m.messages) == 0 {
-		emptyMsg := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#666666")).
-			Render("No messages yet.\n\nPress 'i' to start typing...")
+		emptyMsg := styles.Muted.Render("No messages yet.\n\nPress 'i' to start typing...")
 
 		return lipgloss.JoinVertical(lipgloss.Left,
 			headerText,

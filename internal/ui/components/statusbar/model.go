@@ -2,6 +2,7 @@ package statusbar
 
 import (
 	"fmt"
+	styles "tergram/internal/ui"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -9,14 +10,14 @@ import (
 
 var (
 	statusStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#00ff00")).
-			Background(lipgloss.Color("#000000")).
+			Foreground(styles.Base1).
+			Background(styles.Base03).
 			Bold(true).
 			Padding(0, 1)
 
 	helpStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#00ff00")).
-			Background(lipgloss.Color("#000000")).
+			Foreground(styles.Base1).
+			Background(styles.Base03).
 			Padding(0, 1).
 			Align(lipgloss.Right)
 )
@@ -56,11 +57,11 @@ func (m Model) View() string {
 
 	// Show custom status if set
 	if m.status != "" {
-		mode = statusStyle.Render(fmt.Sprintf(" MODE: NORMAL (Vim style) | UTF-8 | %s ", m.status))
+		mode = statusStyle.Render(fmt.Sprintf(" ngthmindev | UTF-8 | %s ", m.status))
 		return lipgloss.NewStyle().
 			Width(m.width).
-			Background(lipgloss.Color("#000000")).
-			Foreground(lipgloss.Color("#00ff00")).
+			Background(styles.Base03).
+			Foreground(styles.Base1).
 			Render(mode)
 	}
 
@@ -75,7 +76,7 @@ func (m Model) View() string {
 		help = "j/k:scroll • i:insert • h:back • r:reload"
 	case FocusInput:
 		focusText = "INSERT"
-		help = "esc:normal • enter:send"
+		help = "esc:normal • enter:newline • ctrl+j:send"
 	}
 
 	mode = fmt.Sprintf(" MODE: %s (Vim style) | UTF-8 ", focusText)
@@ -91,7 +92,7 @@ func (m Model) View() string {
 
 	return lipgloss.NewStyle().
 		Width(m.width).
-		Background(lipgloss.Color("#000000")).
+		Background(styles.Base03).
 		Render(lipgloss.JoinHorizontal(lipgloss.Top,
 			left,
 			statusStyle.Width(gap).Render(""),

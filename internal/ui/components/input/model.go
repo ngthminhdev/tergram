@@ -1,37 +1,52 @@
 package input
 
 import (
-	"github.com/charmbracelet/bubbles/textinput"
+	styles "tergram/internal/ui"
+
+	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
 var (
 	inputStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#00ff00")).
-			Background(lipgloss.Color("#000000")).
+			Foreground(styles.Base0).
+			Background(styles.Base03).
 			Padding(0, 1)
 
 	promptStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#00ff00")).
+			Foreground(styles.Cyan).
 			Bold(true)
 )
 
 type Model struct {
-	textInput textinput.Model
-	width     int
-	active    bool
+	textArea textarea.Model
+	width    int
+	height   int
+	active   bool
 }
 
 func New() Model {
-	ti := textinput.New()
-	ti.Placeholder = "Type a message..."
-	ti.CharLimit = 1000
-	ti.Width = 50
+	ta := textarea.New()
+	ta.Placeholder = "Type a message..."
+	ta.CharLimit = 4000
+	ta.ShowLineNumbers = false
+	ta.SetWidth(50)
+	ta.SetHeight(1)
+
+	// Solarized colors for textarea
+	ta.FocusedStyle.CursorLine = lipgloss.NewStyle().
+		Background(styles.Base02)
+	ta.FocusedStyle.Base = lipgloss.NewStyle().
+		Foreground(styles.Base0).
+		Background(styles.Base03)
+	ta.BlurredStyle.Base = lipgloss.NewStyle().
+		Foreground(styles.Base01).
+		Background(styles.Base03)
 
 	return Model{
-		textInput: ti,
-		active:    false,
+		textArea: ta,
+		active:   false,
 	}
 }
 
@@ -45,67 +60,85 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
-	m.textInput, cmd = m.textInput.Update(msg)
+	m.textArea, cmd = m.textArea.Update(msg)
 	return m, cmd
 }
 
 func (m Model) View() string {
-	prompt := promptStyle.Render("> ")
-
-	var content string
 	if !m.active {
-		hint := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#666666")).
-			Render("[ Press \"i\" to write a message... ]")
-		content = prompt + hint
-	} else {
-		content = prompt + m.textInput.View()
+		hint := styles.Muted.Render("[ Press \"i\" to write a message... ]")
+		inactiveBox := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(styles.Base01).
+			Background(styles.Base03).
+			Padding(0, 1).
+			Width(m.width).
+			Height(3).
+			Render(hint)
+		return inactiveBox
 	}
 
-	// Add border to match header style
+	// Active: show full height textarea
+	prompt := promptStyle.Render("")
+	content := prompt + m.textArea.View()
+
 	boxW := m.width
 	if boxW < 0 {
 		boxW = 0
 	}
+
 	inputBox := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#00aa00")).
+		BorderForeground(styles.Cyan).
+		Background(styles.Base03).
 		Padding(0, 1).
 		Width(boxW).
+		Height(m.height).
 		Render(content)
 
 	return inputBox
 }
 
-func (m *Model) SetSize(w int) {
+func (m *Model) SetSize(w, h int) {
 	if w < 0 {
 		w = 0
 	}
-	m.width = w
-	// Border (2) + padding (2) + prompt (2) => keep some room
-	inner := w - 6
-	if inner < 0 {
-		inner = 0
+	if h < 8 {
+		h = 8
 	}
-	m.textInput.Width = inner
+	m.width = w
+	m.height = h
+
+	// Border (2) + padding (2) + prompt (~2) => usable space
+	innerW := w - 6
+	if innerW < 0 {
+		innerW = 0
+	}
+	innerH := h - 1
+	if innerH < 1 {
+		innerH = 1
+	}
+
+	m.textArea.SetWidth(innerW)
+	m.textArea.SetHeight(innerH)
 }
 
 func (m *Model) Focus() tea.Cmd {
 	m.active = true
-	return m.textInput.Focus()
+	return m.textArea.Focus()
 }
 
 func (m *Model) Blur() {
 	m.active = false
-	m.textInput.Blur()
+	m.textArea.Blur()
 }
 
 func (m Model) Value() string {
-	return m.textInput.Value()
+	return m.textArea.Value()
 }
 
 func (m *Model) Reset() {
-	m.textInput.Reset()
+	m.textArea.Reset()
 }
 
 func (m Model) Active() bool {

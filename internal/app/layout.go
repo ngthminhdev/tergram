@@ -8,10 +8,10 @@ type Layout struct {
 
 func computeLayout(w, h int) Layout {
 	// Screen layout accounting (must fit within terminal):
-	// title bar (1) + outer border (2) + status bar (1) = 4 lines overhead.
+	// title bar (2) + outer border (2) + status bar (1) = 5 lines overhead.
 	// outer border adds 2 columns overhead.
 	const (
-		titleH      = 1
+		titleH      = 2
 		statusH     = 1
 		outerBorder = 2
 		minPanelW   = 12

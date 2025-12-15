@@ -61,6 +61,9 @@ type Model struct {
 	currentChatID string
 	lastLoadTime  time.Time
 	lastSendTime  time.Time
+
+	isMock       bool
+	mockMessages map[string][]domain.Message
 }
 
 // Message types for async operations
@@ -76,18 +79,10 @@ type RefreshChatsMsg struct{}
 type RefreshMessagesMsg struct{}
 
 func NewMockModel() Model {
-	// Create mock data
-	mockChats := []domain.Chat{
-		{ID: "1", Title: "Mom", Last: "", UnreadCount: 0, PeerType: "user"},
-		{ID: "2", Title: "Boss", Last: "", UnreadCount: 1, PeerType: "user"},
-		{ID: "3", Title: "Tech Group", Last: "Is this running in Vim?", UnreadCount: 0, PeerType: "chat"},
-		{ID: "4", Title: "Design Team", Last: "", UnreadCount: 0, PeerType: "chat"},
-	}
+	mockChats, mockMessages := newMockData()
 
-	mockMessages := []domain.Message{
-		{ID: "1", ChatID: "3", From: "Alice", Text: "Hello world", Timestamp: time.Now().Add(-2 * time.Hour), IsMe: false, Unread: false},
-		{ID: "2", ChatID: "3", From: "Me", Text: "Is this running in Vim?", Timestamp: time.Now().Add(-1 * time.Hour), IsMe: true, Unread: false},
-	}
+	defaultChatID := "3"
+	defaultChatName := "Tech Group"
 
 	m := Model{
 		keys:          DefaultKeyMap(),
@@ -98,12 +93,14 @@ func NewMockModel() Model {
 		statusBar:     statusbar.New(),
 		authState:     authStateReady,
 		chatsData:     mockChats,
-		currentChatID: "3",
+		mockMessages:  mockMessages,
+		currentChatID: defaultChatID,
+		isMock:        true,
 	}
 
 	// Set up messages view
-	m.messages.SetChat("3", "Tech Group", mockMessages)
-	m.statusBar.SetChat("Tech Group")
+	m.loadMockMessages(defaultChatID)
+	m.statusBar.SetChat(defaultChatName)
 	m.statusBar.SetFocus(statusbar.FocusMessages)
 
 	return m
@@ -232,6 +229,17 @@ func (m *Model) loadMessages(chatID string) tea.Cmd {
 		}
 		return MessagesLoadedMsg{Messages: msgs}
 	}
+}
+
+func (m *Model) loadMockMessages(chatID string) {
+	if m.mockMessages == nil {
+		return
+	}
+
+	chatTitle := m.lookupChatTitle(chatID)
+	m.messages.SetChat(chatID, chatTitle, m.mockMessages[chatID])
+	m.statusBar.SetChat(chatTitle)
+	m.statusBar.SetStatus("Mock data loaded")
 }
 
 // sendMessage sends a message to current chat
@@ -369,27 +377,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Update component sizes (accounting for borders)
 		// Left panel: full LeftW, components inside handle their own width
-		leftContentW := m.layout.LeftW - 2
+		leftContentW := m.layout.LeftW - 4 // Account for border
 		if leftContentW < 1 {
 			leftContentW = 1
 		}
 
-		// Right panel: full RightW minus separator
-		rightContentW := m.layout.RightW - 2
+		// Right panel: full RightW
+		rightContentW := m.layout.RightW - 4 // Account for border
 		if rightContentW < 1 {
 			rightContentW = 1
 		}
 
-		// Input box is ~4 lines (with border)
-		inputH := 4
+		// Fixed input height of 5 lines
+		inputH := 7
 		messagesH := m.layout.ContentH - inputH - 2
 		if messagesH < 1 {
 			messagesH = 1
 		}
 
-		m.chats.SetSize(leftContentW, m.layout.ContentH-2)
+		m.chats.SetSize(leftContentW, m.layout.ContentH-4)
 		m.messages.SetSize(rightContentW, messagesH)
-		m.input.SetSize(rightContentW)
+		m.input.SetSize(rightContentW, inputH)
 		m.statusBar.SetSize(m.width)
 
 	case tea.KeyMsg:
@@ -500,7 +508,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.focus = focusMessages
 				m.statusBar.SetFocus(statusbar.FocusMessages)
 				return m, nil
-			case "enter":
+			case "ctrl+j": // Ctrl+Enter to send (Enter now creates newline)
 				// Send message via Telegram
 				if text := m.input.Value(); text != "" {
 					// Add optimistic message
@@ -540,6 +548,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.messages.ChatID() != "" && !m.chats.IsFiltering() {
 				m.focus = focusInput
 				m.statusBar.SetFocus(statusbar.FocusInput)
+
+				// Fixed height for input
+				rightContentW := m.layout.RightW - 4
+				if rightContentW < 1 {
+					rightContentW = 1
+				}
+
+				m.input.SetSize(rightContentW, 5)
 				cmds = append(cmds, m.input.Focus())
 			}
 		case key.Matches(msg, m.keys.DeleteSession):
@@ -583,18 +599,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.focus = focusMessages
 					m.statusBar.SetFocus(statusbar.FocusMessages)
 
-					// Check rate limit
-					if time.Since(m.lastLoadTime) < 2*time.Second {
-						m.statusBar.SetStatus("Rate limited - wait 2s between chats")
+					if m.tgClient == nil {
+						m.loadMockMessages(chatID)
 					} else {
-						m.statusBar.SetStatus("Loading messages...")
-						cmds = append(cmds, m.loadMessages(chatID))
+						// Check rate limit
+						if time.Since(m.lastLoadTime) < 2*time.Second {
+							m.statusBar.SetStatus("Rate limited - wait 2s between chats")
+						} else {
+							m.statusBar.SetStatus("Loading messages...")
+							cmds = append(cmds, m.loadMessages(chatID))
 
-						// Mark as read in background
-						if m.tgClient != nil {
-							go func() {
-								_ = m.tgClient.MarkAsRead(m.ctx, chatID)
-							}()
+							// Mark as read in background
+							if m.tgClient != nil {
+								go func() {
+									_ = m.tgClient.MarkAsRead(m.ctx, chatID)
+								}()
+							}
 						}
 					}
 				} else if chatID == m.currentChatID {
@@ -709,30 +729,42 @@ func (m Model) View() string {
 		return "Loading..."
 	}
 
-	// Create title bar
+	// Create title bar with padding
 	titleText := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#00ff00")).
+		Foreground(lipgloss.Color("#eee8d5")). // Base2
 		Bold(true).
 		Render("╔═══ TERGRAM ═══╗")
 
 	titleBar := lipgloss.NewStyle().
 		Width(m.width).
-		Background(lipgloss.Color("#000000")).
+		Background(lipgloss.Color("#002b36")). // Base03
+		PaddingTop(1).
 		Align(lipgloss.Center).
 		Render(titleText)
 
-	// Left panel - chat list (no extra border)
+	// Left panel with focus outline (4 sides)
+	leftBorder := lipgloss.NormalBorder()
+	leftBorderColor := lipgloss.Color("#586e75") // Base01
+	if m.focus == focusChatList {
+		leftBorder = lipgloss.ThickBorder()
+		leftBorderColor = lipgloss.Color("#2aa198") // Cyan
+	}
+
 	left := lipgloss.NewStyle().
+		Border(leftBorder). // All 4 sides
+		BorderForeground(leftBorderColor).
 		Width(m.layout.LeftW).
 		Height(m.layout.ContentH).
 		Render(m.chats.View())
 
-	// Vertical separator
-	separator := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#00aa00")).
-		Render("│")
+	// Right panel with focus outline (4 sides)
+	rightBorder := lipgloss.NormalBorder()
+	rightBorderColor := lipgloss.Color("#586e75") // Base01
+	if m.focus == focusMessages || m.focus == focusInput {
+		rightBorder = lipgloss.ThickBorder()
+		rightBorderColor = lipgloss.Color("#2aa198") // Cyan
+	}
 
-	// Right panel - messages + input
 	messagesView := m.messages.View()
 	inputView := m.input.View()
 	rightContent := lipgloss.JoinVertical(
@@ -742,19 +774,30 @@ func (m Model) View() string {
 	)
 
 	right := lipgloss.NewStyle().
+		Border(rightBorder). // All 4 sides
+		BorderForeground(rightBorderColor).
 		Width(m.layout.RightW).
 		Height(m.layout.ContentH).
 		Render(rightContent)
 
-	// Combine panels with separator
-	main := lipgloss.JoinHorizontal(lipgloss.Top, left, separator, right)
+	// Combine panels (borders are on panels themselves)
+	main := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 
 	// Create border around everything
 	contentWithBorder := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#00aa00")).
+		BorderForeground(lipgloss.Color("#586e75")). // Base01
 		Render(main)
 
 	// Add title bar at top and status bar at bottom
 	return lipgloss.JoinVertical(lipgloss.Left, titleBar, contentWithBorder, m.statusBar.View())
+}
+
+func (m Model) lookupChatTitle(chatID string) string {
+	for _, c := range m.chatsData {
+		if c.ID == chatID {
+			return c.Title
+		}
+	}
+	return ""
 }
